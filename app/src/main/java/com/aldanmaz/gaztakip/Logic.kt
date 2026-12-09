@@ -3,6 +3,8 @@ package com.aldanmaz.gaztakip
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.max
@@ -209,5 +211,51 @@ object Sim {
                 over = m3 - row.monthLimit,
             )
         }
+    }
+}
+
+/** Gün doğumu / batımı (NOAA tabanlı yaklaşık hesap, ±birkaç dakika). */
+object Sun {
+    /** Antalya (fatura adresi) — konum izni verilmezse kullanılır. */
+    const val DEF_LAT = 36.90
+    const val DEF_LON = 30.70
+
+    private fun rad(d: Double) = Math.toRadians(d)
+    private fun deg(r: Double) = Math.toDegrees(r)
+    private fun mod(a: Double, m: Double) = ((a % m) + m) % m
+
+    /** Yerel saat cinsinden (0-24) doğum ve batım; kutup gecesi/gündüzünde null. */
+    fun riseSet(date: LocalDate, lat: Double, lon: Double, zone: ZoneId): Pair<Double, Double>? {
+        val n = date.dayOfYear
+        val lngHour = lon / 15.0
+        val offset = zone.rules.getOffset(date.atTime(12, 0).atZone(zone).toInstant()).totalSeconds / 3600.0
+
+        fun calc(rising: Boolean): Double? {
+            val t = n + ((if (rising) 6.0 else 18.0) - lngHour) / 24.0
+            val m = 0.9856 * t - 3.289
+            val l = mod(m + 1.916 * Math.sin(rad(m)) + 0.020 * Math.sin(rad(2 * m)) + 282.634, 360.0)
+            var ra = mod(deg(Math.atan(0.91764 * Math.tan(rad(l)))), 360.0)
+            ra += (Math.floor(l / 90.0) * 90.0) - (Math.floor(ra / 90.0) * 90.0)
+            ra /= 15.0
+            val sinDec = 0.39782 * Math.sin(rad(l))
+            val cosDec = Math.cos(Math.asin(sinDec))
+            val cosH = (Math.cos(rad(90.833)) - sinDec * Math.sin(rad(lat))) / (cosDec * Math.cos(rad(lat)))
+            if (cosH > 1 || cosH < -1) return null
+            val h = (if (rising) 360.0 - deg(Math.acos(cosH)) else deg(Math.acos(cosH))) / 15.0
+            val tt = h + ra - 0.06571 * t - 6.622
+            val ut = mod(tt - lngHour, 24.0)
+            return mod(ut + offset, 24.0)
+        }
+
+        val r = calc(true) ?: return null
+        val st = calc(false) ?: return null
+        return r to st
+    }
+
+    /** Gün doğumundan önce veya gün batımından sonra ise true (gece modu). */
+    fun isNight(now: ZonedDateTime, lat: Double, lon: Double): Boolean {
+        val (rise, set) = riseSet(now.toLocalDate(), lat, lon, now.zone) ?: return false
+        val h = now.hour + now.minute / 60.0
+        return h < rise || h >= set
     }
 }

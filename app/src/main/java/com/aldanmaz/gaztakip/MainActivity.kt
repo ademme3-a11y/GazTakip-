@@ -1,5 +1,9 @@
 package com.aldanmaz.gaztakip
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -33,7 +37,9 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -41,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -53,14 +60,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZonedDateTime
 
 private val LightColors = lightColorScheme(
     primary = Color(0xFF0F5BD8), onPrimary = Color.White,
@@ -80,23 +92,59 @@ private val DarkColors = darkColorScheme(
 )
 
 class MainActivity : ComponentActivity() {
+    private fun lastKnown(): Pair<Double, Double>? {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) return null
+        return try {
+            val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+            lm.getProviders(true).mapNotNull { lm.getLastKnownLocation(it) }
+                .maxByOrNull { it.time }?.let { it.latitude to it.longitude }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors) { GazApp() } }
+        setContent {
+            var loc by remember { mutableStateOf(lastKnown() ?: (Sun.DEF_LAT to Sun.DEF_LON)) }
+            var night by remember { mutableStateOf(Sun.isNight(ZonedDateTime.now(), loc.first, loc.second)) }
+            val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+                if (granted) lastKnown()?.let { loc = it }
+            }
+            LaunchedEffect(Unit) {
+                if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_COARSE_LOCATION)
+                    != PackageManager.PERMISSION_GRANTED
+                ) permLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+            }
+            // Gün doğumu/batımına göre otomatik gece-gündüz modu (dakikada bir kontrol)
+            LaunchedEffect(loc) {
+                while (true) {
+                    night = Sun.isNight(ZonedDateTime.now(), loc.first, loc.second)
+                    delay(60_000)
+                }
+            }
+            MaterialTheme(colorScheme = if (night) DarkColors else LightColors) { GazApp() }
+        }
     }
 }
 
 @Composable
-fun SectionCard(title: String, content: @Composable () -> Unit) {
+fun SectionCard(title: String, center: Boolean = false, content: @Composable () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
-            content()
+        Column(
+            Modifier.padding(16.dp).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = if (center) Alignment.CenterHorizontally else Alignment.Start,
+        ) {
+            ProvideTextStyle(LocalTextStyle.current.copy(textAlign = if (center) TextAlign.Center else TextAlign.Start)) {
+                Text(title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                content()
+            }
         }
     }
 }
@@ -110,6 +158,7 @@ fun Field(label: String, value: String, decimal: Boolean = false, onChange: (Str
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
+        textStyle = LocalTextStyle.current.copy(textAlign = TextAlign.Center),
         keyboardOptions = if (decimal) KeyboardOptions(keyboardType = KeyboardType.Decimal) else KeyboardOptions.Default,
     )
 }
@@ -244,8 +293,8 @@ fun GazApp() {
                 when (tab) {
                     0 -> {
                         ResultCard(est, dailyLimit)
-                        if (status.isNotEmpty()) Text(status, color = MaterialTheme.colorScheme.primary)
-                        SectionCard("Son fatura (PDF)") {
+                        if (status.isNotEmpty()) Text(status, color = MaterialTheme.colorScheme.primary, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                        SectionCard("Son fatura (PDF)", center = true) {
                             Button(onClick = { pdfLauncher.launch(arrayOf("application/pdf")) }, enabled = !busy) {
                                 Text("PDF fatura yükle")
                             }
@@ -253,8 +302,8 @@ fun GazApp() {
                             Field("Son endeks (m³)", lastIdxS, true) { lastIdxS = it; save() }
                             Field("Birim fiyat (TL/m³, ödenen ÷ m³)", priceS, true) { priceS = it; save() }
                         }
-                        SectionCard("Sayaç fotoğrafı") {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SectionCard("Sayaç fotoğrafı", center = true) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), modifier = Modifier.fillMaxWidth()) {
                                 Button(onClick = {
                                     val dir = File(ctx.cacheDir, "photos").apply { mkdirs() }
                                     val f = File(dir, "sayac_${System.currentTimeMillis()}.jpg")
@@ -263,13 +312,13 @@ fun GazApp() {
                                     cameraLauncher.launch(u)
                                 }, enabled = !busy) { Text("Fotoğraf çek") }
                                 OutlinedButton(onClick = { galleryLauncher.launch("image/*") }, enabled = !busy) {
-                                    Text("Galeriden seç")
+                                    Text("Galeriden")
                                 }
                             }
                             Field("Sayaç değeri (m³)", meterS, true) { meterS = it; save() }
                             Field("Okuma zamanı", meterAtS) { meterAtS = it; save() }
                         }
-                        SectionCard("Dönem limitleri") {
+                        SectionCard("Dönem limitleri", center = true) {
                             Field("Dönem bitişi (gg.aa.yyyy)", periodEndS) { periodEndS = it; save() }
                             Field("Aylık limit (Sm³)", monthLimitS, true) { monthLimitS = it; save() }
                             Field("Günlük limit (Sm³)", dailyLimitS, true) { dailyLimitS = it; save() }
@@ -314,38 +363,54 @@ fun ResultCard(est: Estimate?, dailyLimit: Double) {
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary),
     ) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            val fg = MaterialTheme.colorScheme.onPrimary
-            if (est == null) {
-                Text("Fatura, sayaç değeri ve dönem bilgisini tamamlayın.", color = fg)
-                return@Column
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Column {
-                    Text("Tüketim", color = fg.copy(alpha = 0.8f), fontSize = 13.sp)
-                    Text("${Fmt.n(est.consumedM3)} m³", color = fg, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+        val fg = MaterialTheme.colorScheme.onPrimary
+        Column(
+            Modifier.padding(20.dp).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            ProvideTextStyle(LocalTextStyle.current.copy(textAlign = TextAlign.Center, color = fg)) {
+                if (est == null) {
+                    Text("Fatura, sayaç değeri ve dönem bilgisini tamamlayın.")
+                    return@ProvideTextStyle
                 }
-                Column(horizontalAlignment = Alignment.End) {
-                    Text("Tahmini tutar", color = fg.copy(alpha = 0.8f), fontSize = 13.sp)
-                    Text("${Fmt.n(est.tlToDate)} TL", color = fg, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Tüketim", color = fg.copy(alpha = 0.8f), fontSize = 13.sp)
+                        Text("${Fmt.n(est.consumedM3)} m³", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Tahmini tutar", color = fg.copy(alpha = 0.8f), fontSize = 13.sp)
+                        Text("${Fmt.n(est.tlToDate)} TL", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
+                Text("Geçen süre: ${Fmt.n(est.elapsedDays)} gün (dönem ${Fmt.n(est.periodDays, 0)} gün)")
+                est.dailyAvg?.let { Text("Günlük ortalama: ${Fmt.n(it)} m³ (limit ${Fmt.n(dailyLimit)})") }
+                val diff = est.overLimitToDate
+                // Limit üstü: beyaz kutu içinde kırmızı yazı; altında: yeşil
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(Color.White, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        if (diff > 0) "⚠ Bugüne kadarki limitin ${Fmt.n(diff)} m³ üstündesiniz (limit ${Fmt.n(est.limitToDate)} m³)"
+                        else "✓ Bugüne kadarki limitin ${Fmt.n(-diff)} m³ altındasınız (limit ${Fmt.n(est.limitToDate)} m³)",
+                        color = if (diff > 0) Color(0xFFD50000) else Color(0xFF1B7F3B),
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+                Text("Aylık limitin %${Fmt.n(est.monthLimitUsedPct, 0)}'i kullanıldı")
+                if (est.projectedM3 != null && est.projectedTl != null)
+                    Text("Bu hızla dönem sonu: ${Fmt.n(est.projectedM3)} m³ ≈ ${Fmt.n(est.projectedTl)} TL")
+                Text(
+                    "Tutar, son faturadaki ödenen TL/m³ ile hesaplanan tahmindir; gerçek fatura kademe ve devlet desteğine göre değişebilir.",
+                    color = fg.copy(alpha = 0.75f), fontSize = 11.sp,
+                )
             }
-            Text("Geçen süre: ${Fmt.n(est.elapsedDays)} gün (dönem ${Fmt.n(est.periodDays, 0)} gün)", color = fg)
-            est.dailyAvg?.let { Text("Günlük ortalama: ${Fmt.n(it)} m³ (limit ${Fmt.n(dailyLimit)})", color = fg) }
-            val diff = est.overLimitToDate
-            Text(
-                if (diff > 0) "⚠ Bugüne kadarki limitin ${Fmt.n(diff)} m³ üstündesiniz (limit ${Fmt.n(est.limitToDate)} m³)"
-                else "✓ Bugüne kadarki limitin ${Fmt.n(-diff)} m³ altındasınız (limit ${Fmt.n(est.limitToDate)} m³)",
-                color = if (diff > 0) Color(0xFFFFD180) else Color(0xFFB9F6CA),
-                fontWeight = FontWeight.SemiBold,
-            )
-            Text("Aylık limitin %${Fmt.n(est.monthLimitUsedPct, 0)}'i kullanıldı", color = fg)
-            if (est.projectedM3 != null && est.projectedTl != null)
-                Text("Bu hızla dönem sonu: ${Fmt.n(est.projectedM3)} m³ ≈ ${Fmt.n(est.projectedTl)} TL", color = fg)
-            Text(
-                "Tutar, son faturadaki ödenen TL/m³ ile hesaplanan tahmindir; gerçek fatura kademe ve devlet desteğine göre değişebilir.",
-                color = fg.copy(alpha = 0.75f), fontSize = 11.sp,
-            )
         }
     }
 }
