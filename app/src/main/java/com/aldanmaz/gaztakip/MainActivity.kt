@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -191,6 +193,7 @@ fun GazApp() {
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var photoUri by remember { mutableStateOf<Uri?>(null) }
+    var byS by remember { mutableStateOf(prefs.get("by", "")) }
     var tab by remember { mutableIntStateOf(0) }
     var factor by remember { mutableFloatStateOf(1f) }
 
@@ -241,6 +244,8 @@ fun GazApp() {
                 } else {
                     readAtS = Fmt.dateTime.format(info.readAt)
                     lastIdxS = Fmt.n(info.lastIndex).replace(".", "")
+                    byS = ByStore.withInvoice(byS, info)
+                    prefs.put("by" to byS)
                     info.pricePerM3?.let { priceS = Fmt.n(it).replace(".", "") }
                     // Dönem ayarlarını 2026 tablosundan al (varsa)
                     Defaults.rowFor(info.readAt.toLocalDate())?.let {
@@ -340,7 +345,14 @@ fun GazApp() {
                             Field("Günlük limit (Sm³)", dailyLimitS, true) { dailyLimitS = it; save() }
                         }
                     }
-                    1 -> LimitsPage()
+                    1 -> LimitsPage(
+                        price = price ?: 0.0,
+                        factor = factor,
+                        by = ByStore.parse(byS),
+                        liveAy = Defaults.rowFor(readAt?.toLocalDate() ?: LocalDate.now())?.ay,
+                        liveM3 = est?.consumedM3,
+                        liveTl = est?.tlToDate,
+                    )
                     else -> SimPage(
                         row = Defaults.rowFor(readAt?.toLocalDate() ?: LocalDate.now()) ?: Defaults.table.last(),
                         price = price ?: 0.0,
@@ -447,35 +459,72 @@ fun ResultCard(est: Estimate?, dailyLimit: Double, readAt: LocalDateTime?, measu
 }
 
 @Composable
-fun LimitsPage() {
-    SectionCard("2026 limitleri (2027'de de geçerli) ve geçen yıl tüketimi") {
-        Defaults.table.forEach { r ->
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(
-                        "${r.ay}  ·  ${r.start.format(java.time.format.DateTimeFormatter.ofPattern("dd.MM"))}",
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(if (r.m3 != null) "${r.m3} m³ · ${r.tl} TL" else "devam ediyor", fontSize = 13.sp)
-                }
-                Text(
-                    "Aylık limit ${Fmt.n(r.monthLimit)} Sm³  ·  günlük ${Fmt.n(r.dailyLimit)} Sm³",
-                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                )
-                if (r.m3 != null) {
-                    val ratio = (r.m3 / r.monthLimit).toFloat()
-                    LinearProgressIndicator(
-                        progress = { ratio.coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth(),
-                        color = if (ratio > 1f) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                    )
-                    Text(
-                        "Limitin %${Fmt.n(ratio * 100.0, 0)}'i" + if (ratio > 1f) " (limit aşıldı)" else "",
-                        fontSize = 11.sp,
-                    )
+fun LimitsPage(
+    price: Double,
+    factor: Float,
+    by: Map<String, Pair<Double, Double>>,
+    liveAy: String?,
+    liveM3: Double?,
+    liveTl: Double?,
+) {
+    val rows = Sim.simulate(Defaults.cycleStart, price, factor.toDouble())
+    val w = listOf(58, 56, 62, 52, 52, 56, 62, 62, 60).map { it.dp }
+    val heads = listOf("Ay", "Limit", "TahTL", "TahM3", "GyM3", "ByM3", "GyTL", "ByTL", "Gy/By %")
+    val dim = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+
+    @Composable
+    fun Cell(i: Int, t: String, bold: Boolean = false, color: Color = Color.Unspecified, size: Int = 12) {
+        Text(
+            t, modifier = Modifier.width(w[i]), fontSize = size.sp,
+            fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
+            color = color, textAlign = if (i == 0) TextAlign.Start else TextAlign.End,
+        )
+    }
+
+    SectionCard("Aylık limit · tahmin · geçen yıl (Gy) · bu yıl (By)") {
+        Column(Modifier.horizontalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row { heads.forEachIndexed { i, h -> Cell(i, h, true, MaterialTheme.colorScheme.primary, 11) } }
+            var tTl = 0.0; var tM3 = 0.0; var gM3 = 0.0; var gTl = 0.0; var bM3 = 0.0; var bTl = 0.0
+            rows.forEach { r ->
+                val live = r.ay == liveAy
+                val b: Pair<Double, Double>? = by[r.ay] ?: if (live && liveM3 != null && liveTl != null) liveM3 to liveTl else null
+                val gyM3 = r.actualM3?.toDouble()
+                val gyTl = r.actualTl?.toDouble()
+                val pct = if (b != null && gyM3 != null && gyM3 > 0) (b.first - gyM3) / gyM3 * 100 else null
+                tTl += r.tl; tM3 += r.m3
+                if (gyM3 != null) gM3 += gyM3
+                if (gyTl != null) gTl += gyTl
+                if (b != null) { bM3 += b.first; bTl += b.second }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Cell(0, r.label, true)
+                    Cell(1, Fmt.n(r.limit, 0), color = dim)
+                    Cell(2, Fmt.n(r.tl, 0))
+                    Cell(3, Fmt.n(r.m3, 0))
+                    Cell(4, gyM3?.let { Fmt.n(it, 0) } ?: "-")
+                    Cell(5, b?.let { Fmt.n(it.first, 0) + if (by[r.ay] == null) "*" else "" } ?: "-", true,
+                        if (b != null && b.first > r.limit) MaterialTheme.colorScheme.error else Color.Unspecified)
+                    Cell(6, gyTl?.let { Fmt.n(it, 0) } ?: "-")
+                    Cell(7, b?.let { Fmt.n(it.second, 0) + if (by[r.ay] == null) "*" else "" } ?: "-", true)
+                    Cell(8, pct?.let { (if (it > 0) "+" else "") + Fmt.n(it, 0) + "%" } ?: "-", true,
+                        if (pct != null && pct > 0) MaterialTheme.colorScheme.error
+                        else if (pct != null) MaterialTheme.colorScheme.tertiary else Color.Unspecified)
                 }
             }
+            Row {
+                Cell(0, "Toplam", true, MaterialTheme.colorScheme.primary)
+                Cell(1, "")
+                Cell(2, Fmt.n(tTl, 0), true); Cell(3, Fmt.n(tM3, 0), true)
+                Cell(4, Fmt.n(gM3, 0), true); Cell(5, Fmt.n(bM3, 0), true)
+                Cell(6, Fmt.n(gTl, 0), true); Cell(7, Fmt.n(bTl, 0), true)
+                Cell(8, "")
+            }
         }
+        Text(
+            "Tah = son fatura fiyatı ve geçen yıl tüketimiyle tahmin. Gy = geçen yıl (2026 tablosu), By = bu yıl gerçekleşen: " +
+                "fatura PDF'i yüklendikçe dolar. * = o ay için henüz fatura yok, bugüne kadarki tüketim ve tahmini tutar. " +
+                "Gy/By % = bu yılın geçen yıla göre değişimi.",
+            fontSize = 11.sp, color = dim,
+        )
     }
 }
 

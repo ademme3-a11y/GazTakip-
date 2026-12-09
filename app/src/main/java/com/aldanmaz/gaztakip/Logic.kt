@@ -41,6 +41,15 @@ object Defaults {
     private fun shifted(years: Long) = table.map { it.copy(start = it.start.plusYears(years), m3 = null, tl = null) }
     val all: List<MonthRow> = table + shifted(1) + shifted(2)
 
+    /** Takip döngüsünün ilk dönemi (Aralık 2026). "Bu yıl" değerleri bu dönemden itibaren tutulur. */
+    val cycleStart: MonthRow get() = table.last()
+
+    /** [date] tarihli faturanın kapattığı dönem (bir önceki satır). */
+    fun endedRow(date: LocalDate): MonthRow? {
+        val cur = rowFor(date) ?: return null
+        return all.getOrNull(all.indexOf(cur) - 1)
+    }
+
     /** Verilen okuma tarihini kapsayan satır (başlangıcı o tarihten önce veya o tarih olan son satır). */
     fun rowFor(date: LocalDate): MonthRow? = all.lastOrNull { !it.start.isAfter(date) }
 
@@ -181,6 +190,7 @@ object Calc {
 }
 
 data class SimRow(
+    val ay: String,
     val label: String,
     val cutDate: LocalDate,
     val actualM3: Int?,
@@ -207,6 +217,7 @@ object Sim {
             val base = actual.m3?.toDouble() ?: DEC_ASSUMED_M3
             val m3 = base * factor
             SimRow(
+                ay = row.ay,
                 label = "${ayKisa[row.start.monthValue - 1]} ${row.start.year}",
                 cutDate = row.start,
                 actualM3 = actual.m3,
@@ -264,5 +275,27 @@ object Sun {
         val (rise, set) = riseSet(now.toLocalDate(), lat, lon, now.zone) ?: return false
         val h = now.hour + now.minute / 60.0
         return h < rise || h >= set
+    }
+}
+
+/** "Bu yıl" (By) gerçekleşen değerleri: ay adı -> (m³, TL). Kalıcı saklama için metne çevrilir. */
+object ByStore {
+    fun parse(s: String): Map<String, Pair<Double, Double>> =
+        s.split(";").mapNotNull { e ->
+            val (k, v) = e.split("=").takeIf { it.size == 2 } ?: return@mapNotNull null
+            val (m, t) = v.split("|").takeIf { it.size == 2 } ?: return@mapNotNull null
+            k to ((m.toDoubleOrNull() ?: return@mapNotNull null) to (t.toDoubleOrNull() ?: return@mapNotNull null))
+        }.toMap()
+
+    fun encode(m: Map<String, Pair<Double, Double>>): String =
+        m.entries.joinToString(";") { "${it.key}=${it.value.first}|${it.value.second}" }
+
+    /** Fatura, döngü içindeki bir dönemi kapatıyorsa o ayın By değerini kaydeder. */
+    fun withInvoice(cur: String, info: InvoiceInfo): String {
+        val m3 = info.billedM3 ?: return cur
+        val tl = info.payable ?: return cur
+        val ended = Defaults.endedRow(info.readAt.toLocalDate()) ?: return cur
+        if (ended.start.isBefore(Defaults.cycleStart.start)) return cur
+        return encode(parse(cur) + (ended.ay to (m3 to tl)))
     }
 }
