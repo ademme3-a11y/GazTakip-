@@ -11,6 +11,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -459,6 +462,23 @@ fun ResultCard(est: Estimate?, dailyLimit: Double, readAt: LocalDateTime?, measu
 }
 
 @Composable
+fun RowScope.GridCell(
+    text: String, weight: Float, bg: Color, fg: Color, line: Color,
+    bold: Boolean = false, height: Dp = 36.dp,
+) {
+    Box(
+        Modifier.weight(weight).height(height).background(bg).border(0.5.dp, line),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text, fontSize = 11.sp, lineHeight = 12.sp, color = fg, maxLines = 2, textAlign = TextAlign.Center,
+            fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
+        )
+    }
+}
+
+/** Excel benzeri ızgara: çizgili hücreler, başlık satırı, şeritli satırlar, toplam satırı. */
+@Composable
 fun LimitsPage(
     price: Double,
     factor: Float,
@@ -468,64 +488,65 @@ fun LimitsPage(
     liveTl: Double?,
 ) {
     val rows = Sim.simulate(Defaults.cycleStart, price, factor.toDouble())
-    val w = listOf(58, 56, 62, 52, 52, 56, 62, 62, 60).map { it.dp }
+    val cs = MaterialTheme.colorScheme
+    val line = cs.onSurface.copy(alpha = 0.35f)
+    val weights = listOf(1.2f, 1f, 1.1f, 1f, 1f, 1f, 1.1f, 1.1f, 1.15f)
     val heads = listOf("Ay", "Limit", "TahTL", "TahM3", "GyM3", "ByM3", "GyTL", "ByTL", "Gy/By %")
-    val dim = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
 
-    @Composable
-    fun Cell(i: Int, t: String, bold: Boolean = false, color: Color = Color.Unspecified, size: Int = 12) {
-        Text(
-            t, modifier = Modifier.width(w[i]), fontSize = size.sp,
-            fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
-            color = color, textAlign = if (i == 0) TextAlign.Start else TextAlign.End,
-        )
-    }
-
-    SectionCard("Aylık limit · tahmin · geçen yıl (Gy) · bu yıl (By)") {
-        Column(Modifier.horizontalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row { heads.forEachIndexed { i, h -> Cell(i, h, true, MaterialTheme.colorScheme.primary, 11) } }
-            var tTl = 0.0; var tM3 = 0.0; var gM3 = 0.0; var gTl = 0.0; var bM3 = 0.0; var bTl = 0.0
-            rows.forEach { r ->
-                val live = r.ay == liveAy
-                val b: Pair<Double, Double>? = by[r.ay] ?: if (live && liveM3 != null && liveTl != null) liveM3 to liveTl else null
-                val gyM3 = r.actualM3?.toDouble()
-                val gyTl = r.actualTl?.toDouble()
-                val pct = if (b != null && gyM3 != null && gyM3 > 0) (b.first - gyM3) / gyM3 * 100 else null
-                tTl += r.tl; tM3 += r.m3
-                if (gyM3 != null) gM3 += gyM3
-                if (gyTl != null) gTl += gyTl
-                if (b != null) { bM3 += b.first; bTl += b.second }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Cell(0, r.label, true)
-                    Cell(1, Fmt.n(r.limit, 0), color = dim)
-                    Cell(2, Fmt.n(r.tl, 0))
-                    Cell(3, Fmt.n(r.m3, 0))
-                    Cell(4, gyM3?.let { Fmt.n(it, 0) } ?: "-")
-                    Cell(5, b?.let { Fmt.n(it.first, 0) + if (by[r.ay] == null) "*" else "" } ?: "-", true,
-                        if (b != null && b.first > r.limit) MaterialTheme.colorScheme.error else Color.Unspecified)
-                    Cell(6, gyTl?.let { Fmt.n(it, 0) } ?: "-")
-                    Cell(7, b?.let { Fmt.n(it.second, 0) + if (by[r.ay] == null) "*" else "" } ?: "-", true)
-                    Cell(8, pct?.let { (if (it > 0) "+" else "") + Fmt.n(it, 0) + "%" } ?: "-", true,
-                        if (pct != null && pct > 0) MaterialTheme.colorScheme.error
-                        else if (pct != null) MaterialTheme.colorScheme.tertiary else Color.Unspecified)
-                }
-            }
+    Column(Modifier.fillMaxWidth().border(1.dp, line)) {
+        Row {
+            heads.forEachIndexed { i, h -> GridCell(h, weights[i], cs.primary, cs.onPrimary, line, true, 40.dp) }
+        }
+        var tTl = 0.0; var tM3 = 0.0; var gM3 = 0.0; var gTl = 0.0; var bM3 = 0.0; var bTl = 0.0
+        rows.forEachIndexed { n, r ->
+            val live = r.ay == liveAy
+            val b: Pair<Double, Double>? = by[r.ay] ?: if (live && liveM3 != null && liveTl != null) liveM3 to liveTl else null
+            val star = if (by[r.ay] == null) "*" else ""
+            val gyM3 = r.actualM3?.toDouble()
+            val gyTl = r.actualTl?.toDouble()
+            val pct = if (b != null && gyM3 != null && gyM3 > 0) (b.first - gyM3) / gyM3 * 100 else null
+            tTl += r.tl; tM3 += r.m3
+            if (gyM3 != null) gM3 += gyM3
+            if (gyTl != null) gTl += gyTl
+            if (b != null) { bM3 += b.first; bTl += b.second }
+            val bg = if (n % 2 == 0) cs.surfaceVariant else cs.primaryContainer.copy(alpha = 0.35f)
+            val fg = cs.onSurface
+            val over = b != null && b.first > r.limit
             Row {
-                Cell(0, "Toplam", true, MaterialTheme.colorScheme.primary)
-                Cell(1, "")
-                Cell(2, Fmt.n(tTl, 0), true); Cell(3, Fmt.n(tM3, 0), true)
-                Cell(4, Fmt.n(gM3, 0), true); Cell(5, Fmt.n(bM3, 0), true)
-                Cell(6, Fmt.n(gTl, 0), true); Cell(7, Fmt.n(bTl, 0), true)
-                Cell(8, "")
+                GridCell(r.label.replace(" 20", " "), weights[0], bg, fg, line, true)
+                GridCell(Fmt.n(r.limit, 0), weights[1], bg, fg, line)
+                GridCell(Fmt.n(r.tl, 0), weights[2], bg, fg, line)
+                GridCell(Fmt.n(r.m3, 0), weights[3], bg, fg, line)
+                GridCell(gyM3?.let { Fmt.n(it, 0) } ?: "-", weights[4], bg, fg, line)
+                GridCell(b?.let { Fmt.n(it.first, 0) + star } ?: "-", weights[5], bg, if (over) cs.error else fg, line, true)
+                GridCell(gyTl?.let { Fmt.n(it, 0) } ?: "-", weights[6], bg, fg, line)
+                GridCell(b?.let { Fmt.n(it.second, 0) + star } ?: "-", weights[7], bg, fg, line, true)
+                GridCell(
+                    pct?.let { (if (it > 0) "+" else "") + Fmt.n(it, 0) + "%" } ?: "-", weights[8], bg,
+                    if (pct == null) fg else if (pct > 0) cs.error else cs.tertiary, line, true,
+                )
             }
         }
-        Text(
-            "Tah = son fatura fiyatı ve geçen yıl tüketimiyle tahmin. Gy = geçen yıl (2026 tablosu), By = bu yıl gerçekleşen: " +
-                "fatura PDF'i yüklendikçe dolar. * = o ay için henüz fatura yok, bugüne kadarki tüketim ve tahmini tutar. " +
-                "Gy/By % = bu yılın geçen yıla göre değişimi.",
-            fontSize = 11.sp, color = dim,
-        )
+        val tb = cs.primaryContainer
+        val tf = cs.onPrimaryContainer
+        Row {
+            GridCell("Toplam", weights[0], tb, tf, line, true)
+            GridCell("", weights[1], tb, tf, line)
+            GridCell(Fmt.n(tTl, 0), weights[2], tb, tf, line, true)
+            GridCell(Fmt.n(tM3, 0), weights[3], tb, tf, line, true)
+            GridCell(Fmt.n(gM3, 0), weights[4], tb, tf, line, true)
+            GridCell(Fmt.n(bM3, 0), weights[5], tb, tf, line, true)
+            GridCell(Fmt.n(gTl, 0), weights[6], tb, tf, line, true)
+            GridCell(Fmt.n(bTl, 0), weights[7], tb, tf, line, true)
+            GridCell("", weights[8], tb, tf, line)
+        }
     }
+    Text(
+        "Tah = son fatura fiyatı ve geçen yıl tüketimiyle tahmin · Gy = geçen yıl (2026 tablosu) · By = bu yıl gerçekleşen " +
+            "(fatura PDF'i yüklendikçe dolar) · * = fatura henüz yok, bugüne kadarki tüketim ve tahmini tutar · " +
+            "Gy/By % = bu yılın geçen yıla göre değişimi.",
+        fontSize = 11.sp, color = cs.onSurface.copy(alpha = 0.7f),
+    )
 }
 
 @Composable

@@ -13,7 +13,7 @@ android {
         targetSdk = 34
         // Her GitHub derlemesinde artar => eski sürümün üzerine güncelleme kurulabilir
         versionCode = 100 + (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0)
-        versionName = "1.4"
+        versionName = "1.5"
     }
     signingConfigs {
         // Sabit anahtar: imza her derlemede aynı kalır, böylece güncelleme kurulumu çalışır
