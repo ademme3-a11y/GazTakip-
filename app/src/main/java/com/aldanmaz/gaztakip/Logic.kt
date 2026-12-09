@@ -177,3 +177,37 @@ object Calc {
         )
     }
 }
+
+data class SimRow(
+    val label: String,
+    val baseM3: Double,
+    val m3: Double,
+    val tl: Double,
+    val limit: Double,
+    val over: Double,
+)
+
+object Sim {
+    private val ayKisa = listOf("Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara")
+
+    /** Aralık 2026 için gerçek tüketim henüz yok; tablodaki 150 m³ hedefi kullanılır. */
+    const val DEC_ASSUMED_M3 = 150.0
+
+    /** [from] döneminden başlayarak 12 ay; geçen yılın aynı ay tüketimi × [factor] × [price]. */
+    fun simulate(from: MonthRow, price: Double, factor: Double): List<SimRow> {
+        val start = Defaults.all.indexOf(from).coerceAtLeast(0)
+        return (0 until 12).mapNotNull { k ->
+            val row = Defaults.all.getOrNull(start + k) ?: return@mapNotNull null
+            val base = Defaults.table.first { it.ay == row.ay }.m3?.toDouble() ?: DEC_ASSUMED_M3
+            val m3 = base * factor
+            SimRow(
+                label = "${ayKisa[row.start.monthValue - 1]} ${row.start.year}",
+                baseM3 = base,
+                m3 = m3,
+                tl = m3 * price,
+                limit = row.monthLimit,
+                over = m3 - row.monthLimit,
+            )
+        }
+    }
+}
