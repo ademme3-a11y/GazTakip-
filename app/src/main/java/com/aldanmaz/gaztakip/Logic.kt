@@ -1,0 +1,179 @@
+package com.aldanmaz.gaztakip
+
+import java.time.Duration
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.math.max
+
+/** 2026 tablosundaki bir satır. [start] = o dönemin başladığı fatura okuma tarihi. */
+data class MonthRow(
+    val ay: String,
+    val start: LocalDate,
+    val monthLimit: Double,
+    val dailyLimit: Double,
+    val m3: Int?,
+    val tl: Int?,
+)
+
+object Defaults {
+    private fun d(day: Int, month: Int) = LocalDate.of(2026, month, day)
+
+    val table = listOf(
+        MonthRow("Ocak", d(9, 1), 221.24, 7.14, 158, 2580),
+        MonthRow("Şubat", d(10, 2), 230.02, 8.22, 166, 2700),
+        MonthRow("Mart", d(8, 3), 220.43, 7.11, 104, 1730),
+        MonthRow("Nisan", d(5, 4), 124.95, 4.17, 59, 1000),
+        MonthRow("Mayıs", d(5, 5), 55.37, 1.79, 29, 590),
+        MonthRow("Haziran", d(4, 6), 21.61, 0.72, 13, 290),
+        MonthRow("Temmuz", d(4, 7), 16.33, 0.53, 13, 280),
+        MonthRow("Ağustos", d(4, 8), 14.09, 0.45, 12, 280),
+        MonthRow("Eylül", d(2, 9), 14.93, 0.50, 12, 250),
+        MonthRow("Ekim", d(4, 10), 16.94, 0.55, 14, 350),
+        MonthRow("Kasım", d(4, 11), 41.86, 1.40, 57, 1770),
+        MonthRow("Aralık", d(3, 12), 157.94, 5.09, null, null),
+    )
+
+    /** 2027 ve sonrası: 2026 limitleri aynen geçerli (okuma günleri 2026'dakiyle aynı varsayılır). */
+    private fun shifted(years: Long) = table.map { it.copy(start = it.start.plusYears(years), m3 = null, tl = null) }
+    val all: List<MonthRow> = table + shifted(1) + shifted(2)
+
+    /** Verilen okuma tarihini kapsayan satır (başlangıcı o tarihten önce veya o tarih olan son satır). */
+    fun rowFor(date: LocalDate): MonthRow? = all.lastOrNull { !it.start.isAfter(date) }
+
+    /** Dönemin bitişi: sonraki satırın başlangıcı, yoksa +31 gün (kullanıcı değiştirebilir). */
+    fun periodEndFor(row: MonthRow): LocalDate {
+        val i = all.indexOf(row)
+        return all.getOrNull(i + 1)?.start ?: row.start.plusDays(31)
+    }
+}
+
+data class InvoiceInfo(
+    val readAt: LocalDateTime,
+    val lastIndex: Double,
+    val billedM3: Double?,
+    val payable: Double?,
+) {
+    /** Faturada ödenen TL / faturalanan m³ */
+    val pricePerM3: Double? get() = if (billedM3 != null && payable != null && billedM3 > 0) payable / billedM3 else null
+}
+
+object Fmt {
+    val tr: Locale = Locale("tr", "TR")
+    val date: DateTimeFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy")
+    val dateTime: DateTimeFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm")
+    fun n(v: Double, digits: Int = 2): String = String.format(tr, "%,.${digits}f", v)
+}
+
+object Parsers {
+    fun parseNumber(raw: String): Double? {
+        var s = raw.trim().trimEnd('.', ',')
+        if (s.isEmpty()) return null
+        s = when {
+            s.contains(',') && s.contains('.') -> s.replace(".", "").replace(',', '.')
+            s.contains(',') -> s.replace(',', '.')
+            Regex("""\d{1,3}(\.\d{3})+""").matches(s) -> s.replace(".", "")
+            else -> s
+        }
+        return s.toDoubleOrNull()
+    }
+
+    fun parseDateTime(s: String): LocalDateTime? = try {
+        val t = s.trim()
+        if (t.contains(' ')) LocalDateTime.parse(t, Fmt.dateTime)
+        else LocalDate.parse(t, Fmt.date).atStartOfDay()
+    } catch (e: Exception) {
+        null
+    }
+
+    fun parseDate(s: String): LocalDate? = try {
+        LocalDate.parse(s.trim(), Fmt.date)
+    } catch (e: Exception) {
+        null
+    }
+
+    fun parseInvoice(text: String): InvoiceInfo? {
+        val readDate = Regex("""Son\s+Okuma\s+Tarihi\s*:\s*(\d{2})\.(\d{2})\.(\d{4})""").find(text)?.let {
+            LocalDate.of(it.groupValues[3].toInt(), it.groupValues[2].toInt(), it.groupValues[1].toInt())
+        } ?: return null
+        val index = Regex("""Son\s+Endeks\s*:\s*([\d.,]+)""").find(text)?.groupValues?.get(1)
+            ?.let { parseNumber(it) } ?: return null
+
+        // Saat: fatura oluşturma saati (okuma günüyle aynı günse onu kullan)
+        val created = Regex("""(\d{2})-(\d{2})-(\d{4})/(\d{2}):(\d{2}):(\d{2})""").find(text)?.let {
+            val g = it.groupValues
+            LocalDateTime.of(g[3].toInt(), g[2].toInt(), g[1].toInt(), g[4].toInt(), g[5].toInt(), g[6].toInt())
+        }
+        val readAt = if (created != null && created.toLocalDate() == readDate) created.withSecond(0).withNano(0)
+        else readDate.atStartOfDay()
+
+        val billed = Regex("""Faturaland\S*\s+Hacim\s*(?:\(m3\))?\s*:\s*([\d.,]+)""").find(text)
+            ?.groupValues?.get(1)?.let { parseNumber(it) }
+        val payable = Regex("""denecek\s+Tutar\s*([\d.,]+)""").find(text)?.groupValues?.get(1)?.let { parseNumber(it) }
+            ?: Regex("""gereken\s+fatura\s+tutar\S*\s*([\d.,]+)""").find(text)?.groupValues?.get(1)?.let { parseNumber(it) }
+        return InvoiceInfo(readAt, index, billed, payable)
+    }
+
+    /**
+     * Sayaç OCR metninden "00090,24" biçimindeki okumayı bulur. Son (dönen) hane güvenilmez olduğundan
+     * ondalığın ilk 2 hanesi alınır. [lastIndex] makul aralık filtresi için kullanılır.
+     */
+    fun parseMeter(text: String, lastIndex: Double): Double? {
+        val rx = Regex("""(\d{4,7})[,.](\d{1,3})""")
+        val candidates = mutableListOf<Double>()
+        for (line in text.lines()) {
+            val compact = line.replace(Regex("""\s+"""), "")
+            for (m in rx.findAll(compact)) {
+                val dec = m.groupValues[2].take(2).padEnd(2, '0')
+                val v = (m.groupValues[1] + "." + dec).toDoubleOrNull() ?: continue
+                candidates += v
+            }
+        }
+        return candidates.firstOrNull { it >= lastIndex - 0.5 && it < lastIndex + 5000 }
+    }
+}
+
+data class Estimate(
+    val consumedM3: Double,
+    val elapsedDays: Double,
+    val periodDays: Double,
+    val dailyAvg: Double?,
+    val limitToDate: Double,
+    val overLimitToDate: Double,
+    val tlToDate: Double,
+    val projectedM3: Double?,
+    val projectedTl: Double?,
+    val monthLimitUsedPct: Double,
+)
+
+object Calc {
+    fun estimate(
+        readAt: LocalDateTime,
+        lastIndex: Double,
+        currentIndex: Double,
+        now: LocalDateTime,
+        periodEnd: LocalDate,
+        monthLimit: Double,
+        dailyLimit: Double,
+        pricePerM3: Double,
+    ): Estimate {
+        val consumed = max(0.0, currentIndex - lastIndex)
+        val elapsed = max(0.0, Duration.between(readAt, now).toMinutes() / 1440.0)
+        val periodDays = max(1.0, Duration.between(readAt, periodEnd.atStartOfDay()).toMinutes() / 1440.0)
+        val avg = if (elapsed >= 0.25) consumed / elapsed else null
+        val limitToDate = dailyLimit * elapsed
+        return Estimate(
+            consumedM3 = consumed,
+            elapsedDays = elapsed,
+            periodDays = periodDays,
+            dailyAvg = avg,
+            limitToDate = limitToDate,
+            overLimitToDate = consumed - limitToDate,
+            tlToDate = consumed * pricePerM3,
+            projectedM3 = avg?.let { it * periodDays },
+            projectedTl = avg?.let { it * periodDays * pricePerM3 },
+            monthLimitUsedPct = if (monthLimit > 0) consumed / monthLimit * 100 else 0.0,
+        )
+    }
+}

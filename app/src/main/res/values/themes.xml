@@ -1,0 +1,3 @@
+<resources>
+    <style name="Theme.GazTakip" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>
