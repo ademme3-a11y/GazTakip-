@@ -33,6 +33,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -57,6 +58,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -150,7 +152,13 @@ fun SectionCard(title: String, center: Boolean = false, content: @Composable () 
 }
 
 @Composable
-fun Field(label: String, value: String, decimal: Boolean = false, onChange: (String) -> Unit) {
+fun Field(
+    label: String,
+    value: String,
+    decimal: Boolean = false,
+    trailing: (@Composable () -> Unit)? = null,
+    onChange: (String) -> Unit,
+) {
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
@@ -158,7 +166,8 @@ fun Field(label: String, value: String, decimal: Boolean = false, onChange: (Str
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
-        textStyle = LocalTextStyle.current.copy(textAlign = TextAlign.Center),
+        textStyle = LocalTextStyle.current.copy(textAlign = TextAlign.Center, fontSize = 20.sp, fontWeight = FontWeight.Bold),
+        trailingIcon = trailing,
         keyboardOptions = if (decimal) KeyboardOptions(keyboardType = KeyboardType.Decimal) else KeyboardOptions.Default,
     )
 }
@@ -292,7 +301,7 @@ fun GazApp() {
             ) {
                 when (tab) {
                     0 -> {
-                        ResultCard(est, dailyLimit)
+                        ResultCard(est, dailyLimit, readAt, measuredAt)
                         if (status.isNotEmpty()) Text(status, color = MaterialTheme.colorScheme.primary, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                         SectionCard("Son fatura (PDF)", center = true) {
                             Button(onClick = { pdfLauncher.launch(arrayOf("application/pdf")) }, enabled = !busy) {
@@ -316,7 +325,14 @@ fun GazApp() {
                                 }
                             }
                             Field("Sayaç değeri (m³)", meterS, true) { meterS = it; save() }
-                            Field("Okuma zamanı", meterAtS) { meterAtS = it; save() }
+                            Field(
+                                "Sayaç okuma zamanı (🔄 = şimdi)", meterAtS,
+                                trailing = {
+                                    IconButton(onClick = {
+                                        meterAtS = Fmt.dateTime.format(LocalDateTime.now()); save()
+                                    }) { Icon(Icons.Filled.Refresh, contentDescription = "Şimdiki zamanla güncelle") }
+                                },
+                            ) { meterAtS = it; save() }
                         }
                         SectionCard("Dönem limitleri", center = true) {
                             Field("Dönem bitişi (gg.aa.yyyy)", periodEndS) { periodEndS = it; save() }
@@ -357,7 +373,15 @@ fun Header(subtitle: String) {
 }
 
 @Composable
-fun ResultCard(est: Estimate?, dailyLimit: Double) {
+fun Stat(label: String, value: String, size: Int = 22) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(label, modifier = Modifier.alpha(0.8f), fontSize = 12.sp)
+        Text(value, fontSize = size.sp, fontWeight = FontWeight.ExtraBold)
+    }
+}
+
+@Composable
+fun ResultCard(est: Estimate?, dailyLimit: Double, readAt: LocalDateTime?, measuredAt: LocalDateTime) {
     Card(
         Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
@@ -366,7 +390,7 @@ fun ResultCard(est: Estimate?, dailyLimit: Double) {
         val fg = MaterialTheme.colorScheme.onPrimary
         Column(
             Modifier.padding(20.dp).fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             ProvideTextStyle(LocalTextStyle.current.copy(textAlign = TextAlign.Center, color = fg)) {
@@ -375,37 +399,44 @@ fun ResultCard(est: Estimate?, dailyLimit: Double) {
                     return@ProvideTextStyle
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Tüketim", color = fg.copy(alpha = 0.8f), fontSize = 13.sp)
-                        Text("${Fmt.n(est.consumedM3)} m³", fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                    }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Tahmini tutar", color = fg.copy(alpha = 0.8f), fontSize = 13.sp)
-                        Text("${Fmt.n(est.tlToDate)} TL", fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                    }
+                    Stat("Tüketim", "${Fmt.n(est.consumedM3)} m³", 30)
+                    Stat("Tahmini tutar", "${Fmt.n(est.tlToDate)} TL", 30)
                 }
-                Text("Geçen süre: ${Fmt.n(est.elapsedDays)} gün (dönem ${Fmt.n(est.periodDays, 0)} gün)")
-                est.dailyAvg?.let { Text("Günlük ortalama: ${Fmt.n(it)} m³ (limit ${Fmt.n(dailyLimit)})") }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    Stat("Geçen süre", "${Fmt.n(est.elapsedDays)} gün")
+                    Stat("Günlük ortalama", est.dailyAvg?.let { "${Fmt.n(it)} m³" } ?: "-")
+                }
                 val diff = est.overLimitToDate
                 // Limit üstü: beyaz kutu içinde kırmızı yazı; altında: yeşil
                 Box(
                     Modifier
                         .fillMaxWidth()
                         .background(Color.White, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        if (diff > 0) "⚠ Bugüne kadarki limitin ${Fmt.n(diff)} m³ üstündesiniz (limit ${Fmt.n(est.limitToDate)} m³)"
-                        else "✓ Bugüne kadarki limitin ${Fmt.n(-diff)} m³ altındasınız (limit ${Fmt.n(est.limitToDate)} m³)",
+                        if (diff > 0) "⚠ Bugüne kadarki limitin ${Fmt.n(diff)} m³ ÜSTÜNDESİNİZ\n(limit ${Fmt.n(est.limitToDate)} m³, günlük ${Fmt.n(dailyLimit)})"
+                        else "✓ Bugüne kadarki limitin ${Fmt.n(-diff)} m³ altındasınız\n(limit ${Fmt.n(est.limitToDate)} m³, günlük ${Fmt.n(dailyLimit)})",
                         color = if (diff > 0) Color(0xFFD50000) else Color(0xFF1B7F3B),
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 17.sp,
                         textAlign = TextAlign.Center,
                     )
                 }
-                Text("Aylık limitin %${Fmt.n(est.monthLimitUsedPct, 0)}'i kullanıldı")
-                if (est.projectedM3 != null && est.projectedTl != null)
-                    Text("Bu hızla dönem sonu: ${Fmt.n(est.projectedM3)} m³ ≈ ${Fmt.n(est.projectedTl)} TL")
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    Stat("Aylık limit kullanımı", "%${Fmt.n(est.monthLimitUsedPct, 0)}")
+                    Stat(
+                        "Bu hızla dönem sonu",
+                        if (est.projectedM3 != null && est.projectedTl != null)
+                            "${Fmt.n(est.projectedM3, 0)} m³ · ${Fmt.n(est.projectedTl, 0)} TL" else "-",
+                        18,
+                    )
+                }
+                Text(
+                    "Son okuma: ${readAt?.let { Fmt.dateTime.format(it) } ?: "?"}  →  Sayaç: ${Fmt.dateTime.format(measuredAt)}",
+                    fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                )
                 Text(
                     "Tutar, son faturadaki ödenen TL/m³ ile hesaplanan tahmindir; gerçek fatura kademe ve devlet desteğine göre değişebilir.",
                     color = fg.copy(alpha = 0.75f), fontSize = 11.sp,
@@ -463,20 +494,27 @@ fun SimPage(row: MonthRow, price: Double, factor: Float, onFactor: (Float) -> Un
     }
     SectionCard("12 aylık tahmin") {
         rows.forEach { r ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Column {
-                    Text(r.label, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        if (r.over > 0) "limit ${Fmt.n(r.limit)} · ${Fmt.n(r.over)} m³ aşım"
-                        else "limit ${Fmt.n(r.limit)} · içinde",
-                        fontSize = 11.sp,
-                        color = if (r.over > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                    )
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column {
+                        Text(r.label, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text("Fatura kesim: ${Fmt.date.format(r.cutDate)}", fontSize = 12.sp)
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text("${Fmt.n(r.tl, 0)} TL", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text("${Fmt.n(r.m3, 0)} m³ (tahmin)", fontSize = 12.sp)
+                    }
                 }
-                Column(horizontalAlignment = Alignment.End) {
-                    Text("${Fmt.n(r.tl, 0)} TL", fontWeight = FontWeight.Bold)
-                    Text("${Fmt.n(r.m3, 0)} m³", fontSize = 12.sp)
-                }
+                Text(
+                    "Gerçekleşen: " + (if (r.actualM3 != null) "${r.actualM3} m³ · ${r.actualTl} TL ödendi" else "henüz yok"),
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.tertiary, fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    if (r.over > 0) "Limit ${Fmt.n(r.limit)} Sm³ · ${Fmt.n(r.over)} m³ aşım"
+                    else "Limit ${Fmt.n(r.limit)} Sm³ · limit içinde",
+                    fontSize = 11.sp,
+                    color = if (r.over > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                )
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

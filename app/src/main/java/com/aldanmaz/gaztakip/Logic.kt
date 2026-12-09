@@ -182,6 +182,9 @@ object Calc {
 
 data class SimRow(
     val label: String,
+    val cutDate: LocalDate,
+    val actualM3: Int?,
+    val actualTl: Int?,
     val baseM3: Double,
     val m3: Double,
     val tl: Double,
@@ -200,10 +203,14 @@ object Sim {
         val start = Defaults.all.indexOf(from).coerceAtLeast(0)
         return (0 until 12).mapNotNull { k ->
             val row = Defaults.all.getOrNull(start + k) ?: return@mapNotNull null
-            val base = Defaults.table.first { it.ay == row.ay }.m3?.toDouble() ?: DEC_ASSUMED_M3
+            val actual = Defaults.table.first { it.ay == row.ay }
+            val base = actual.m3?.toDouble() ?: DEC_ASSUMED_M3
             val m3 = base * factor
             SimRow(
                 label = "${ayKisa[row.start.monthValue - 1]} ${row.start.year}",
+                cutDate = row.start,
+                actualM3 = actual.m3,
+                actualTl = actual.tl,
                 baseM3 = base,
                 m3 = m3,
                 tl = m3 * price,
