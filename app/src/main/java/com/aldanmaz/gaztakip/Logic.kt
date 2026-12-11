@@ -62,13 +62,13 @@ object Defaults {
 
 const val KDV = 1.20
 
-/** 1. kademe (limit altı) ve 2. kademe (limit üstü) fiyatı, TL/Sm³ KDV dahil; [f] = m³→Sm³ katsayısı. */
+/**
+ * 1. kademe (limit içi) ve 2. kademe (limit üstü) fiyatı, TL/Sm³ KDV dahil; [f] = m³→Sm³ katsayısı.
+ * Kural: tüketim aylık limiti AŞMAZSA tamamı 1. kademe; aşarsa (örn. limit 100, tüketim 101) TÜM tüketim 2. kademe.
+ */
 data class Tier(val p1: Double, val p2: Double, val f: Double) {
-    fun cost(m3: Double, limitSm: Double): Double {
-        val sm = m3 * f
-        val low = minOf(sm, maxOf(limitSm, 0.0))
-        return low * p1 + maxOf(0.0, sm - low) * p2
-    }
+    fun exceeds(m3: Double, limitSm: Double) = m3 * f > limitSm
+    fun cost(m3: Double, limitSm: Double): Double = m3 * f * (if (exceeds(m3, limitSm)) p2 else p1)
 }
 
 data class InvoiceInfo(

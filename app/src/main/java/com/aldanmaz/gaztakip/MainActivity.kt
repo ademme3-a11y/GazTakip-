@@ -323,8 +323,10 @@ fun GazApp() {
                             est, dailyLimit, readAt, measuredAt,
                             if (est != null && tier != null) {
                                 val sm = est.consumedM3 * tier.f
-                                val low = minOf(sm, monthLimit); val high = maxOf(0.0, sm - monthLimit)
-                                "1. kademe ${Fmt.n(low)} Sm³ × ${Fmt.n(tier.p1)} + 2. kademe ${Fmt.n(high)} Sm³ × ${Fmt.n(tier.p2)} TL"
+                                if (tier.exceeds(est.consumedM3, monthLimit))
+                                    "Limit aşıldı (${Fmt.n(sm)} > ${Fmt.n(monthLimit)} Sm³): tamamı 2. kademe ${Fmt.n(tier.p2)} TL/Sm³"
+                                else
+                                    "Limit içinde (${Fmt.n(sm)} ≤ ${Fmt.n(monthLimit)} Sm³): tamamı 1. kademe ${Fmt.n(tier.p1)} TL/Sm³"
                             } else "Kademe fiyatı yok: ortalama fiyat kullanıldı",
                         )
                         if (status.isNotEmpty()) Text(status, color = MaterialTheme.colorScheme.primary, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
@@ -577,12 +579,12 @@ fun LimitsPage(
 fun SimPage(row: MonthRow, price: Double, tier: Tier?, factor: Float, onFactor: (Float) -> Unit) {
     val rows = Sim.simulate(row, price, factor.toDouble(), tier)
     SectionCard("Varsayım") {
-        Text(if (tier != null) "Fiyat: limit içi ${Fmt.n(tier.p1)}, limit üstü ${Fmt.n(tier.p2)} TL/Sm³ (son fatura kademeleri)" else "Birim fiyat: ${Fmt.n(price)} TL/m³ (son fatura)")
+        Text(if (tier != null) "Fiyat: limit içi tamamı ${Fmt.n(tier.p1)}, limit aşılırsa tamamı ${Fmt.n(tier.p2)} TL/Sm³" else "Birim fiyat: ${Fmt.n(price)} TL/m³ (son fatura)")
         Text("Tüketim: geçen yılın aynı ayı × %${Fmt.n(factor * 100.0, 0)}")
         Slider(value = factor, onValueChange = onFactor, valueRange = 0.5f..1.5f)
         Text(
             "Aralık için gerçek veri olmadığından ${Fmt.n(Sim.DEC_ASSUMED_M3, 0)} m³ varsayıldı. " +
-                "Aylık limit altındaki tüketim 1. kademe, aşan kısım 2. kademe fiyatıyla hesaplanır.",
+                "Aylık limit aşılmazsa tüm tüketim 1. kademe, aşılırsa tüm tüketim 2. kademe fiyatıyla hesaplanır.",
             fontSize = 12.sp,
         )
     }
