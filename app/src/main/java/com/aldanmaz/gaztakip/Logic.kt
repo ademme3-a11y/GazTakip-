@@ -211,7 +211,7 @@ object Calc {
             dailyAvg = avg,
             limitToDate = limitToDate,
             overLimitToDate = consumed - limitToDate,
-            tlToDate = cost(consumed),
+            tlToDate = tier?.cost(consumed, limitToDate) ?: (consumed * pricePerM3), // bugüne kadar: günlük limit × geçen gün
             projectedM3 = avg?.let { it * periodDays },
             projectedTl = avg?.let { cost(it * periodDays) },
             monthLimitUsedPct = if (monthLimit > 0) consumed / monthLimit * 100 else 0.0,

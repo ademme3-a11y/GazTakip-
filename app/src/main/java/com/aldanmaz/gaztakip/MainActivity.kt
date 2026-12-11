@@ -323,10 +323,10 @@ fun GazApp() {
                             est, dailyLimit, readAt, measuredAt,
                             if (est != null && tier != null) {
                                 val sm = est.consumedM3 * tier.f
-                                if (tier.exceeds(est.consumedM3, monthLimit))
-                                    "Limit aşıldı (${Fmt.n(sm)} > ${Fmt.n(monthLimit)} Sm³): tamamı 2. kademe ${Fmt.n(tier.p2)} TL/Sm³"
+                                if (tier.exceeds(est.consumedM3, est.limitToDate))
+                                    "Günlük limit aşıldı (${Fmt.n(sm)} > ${Fmt.n(est.limitToDate)} Sm³): tamamı 2. kademe ${Fmt.n(tier.p2)} TL/Sm³"
                                 else
-                                    "Limit içinde (${Fmt.n(sm)} ≤ ${Fmt.n(monthLimit)} Sm³): tamamı 1. kademe ${Fmt.n(tier.p1)} TL/Sm³"
+                                    "Günlük limit içinde (${Fmt.n(sm)} ≤ ${Fmt.n(est.limitToDate)} Sm³): tamamı 1. kademe ${Fmt.n(tier.p1)} TL/Sm³"
                             } else "Kademe fiyatı yok: ortalama fiyat kullanıldı",
                         )
                         if (status.isNotEmpty()) Text(status, color = MaterialTheme.colorScheme.primary, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
