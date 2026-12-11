@@ -189,6 +189,9 @@ fun GazApp() {
     var readAtS by remember { mutableStateOf(prefs.get("readAt", "03.12.2026 13:47")) }
     var lastIdxS by remember { mutableStateOf(prefs.get("lastIdx", "59")) }
     var priceS by remember { mutableStateOf(prefs.get("price", "31,05")) }
+    var p1S by remember { mutableStateOf(prefs.get("p1", "21,66")) }
+    var p2S by remember { mutableStateOf(prefs.get("p2", "30,31")) }
+    var fS by remember { mutableStateOf(prefs.get("f", "1,0446")) }
     var periodEndS by remember { mutableStateOf(prefs.get("periodEnd", Fmt.date.format(Defaults.periodEndFor(defRow)))) }
     var monthLimitS by remember { mutableStateOf(prefs.get("monthLimit", "157,94")) }
     var dailyLimitS by remember { mutableStateOf(prefs.get("dailyLimit", "5,09")) }
@@ -203,7 +206,7 @@ fun GazApp() {
 
     fun save() = prefs.put(
         "readAt" to readAtS, "lastIdx" to lastIdxS, "price" to priceS, "periodEnd" to periodEndS,
-        "monthLimit" to monthLimitS, "dailyLimit" to dailyLimitS, "meter" to meterS, "meterAt" to meterAtS,
+        "monthLimit" to monthLimitS, "p1" to p1S, "p2" to p2S, "f" to fS, "dailyLimit" to dailyLimitS, "meter" to meterS, "meterAt" to meterAtS,
     )
 
     fun readMeterFrom(uri: Uri) {
@@ -250,6 +253,10 @@ fun GazApp() {
                     lastIdxS = Fmt.n(info.lastIndex).replace(".", "")
                     byS = ByStore.withInvoice(byS, info)
                     prefs.put("by" to byS)
+                    info.tier?.let {
+                        p1S = Fmt.n(it.p1).replace(".", ""); p2S = Fmt.n(it.p2).replace(".", "")
+                        fS = Fmt.n(it.f, 4).replace(".", "")
+                    }
                     info.pricePerM3?.let { priceS = Fmt.n(it).replace(".", "") }
                     // Dönem ayarlarını 2026 tablosundan al (varsa)
                     Defaults.rowFor(info.readAt.toLocalDate())?.let {
@@ -277,8 +284,10 @@ fun GazApp() {
     val monthLimit = Parsers.parseNumber(monthLimitS) ?: 0.0
     val dailyLimit = Parsers.parseNumber(dailyLimitS) ?: 0.0
     val measuredAt = Parsers.parseDateTime(meterAtS) ?: LocalDateTime.now()
+    val p1 = Parsers.parseNumber(p1S); val p2 = Parsers.parseNumber(p2S); val fac = Parsers.parseNumber(fS)
+    val tier = if (p1 != null && p2 != null && fac != null) Tier(p1, p2, fac) else null
     val est = if (readAt != null && lastIdx != null && meter != null && price != null && periodEnd != null)
-        Calc.estimate(readAt, lastIdx, meter, measuredAt, periodEnd, monthLimit, dailyLimit, price)
+        Calc.estimate(readAt, lastIdx, meter, measuredAt, periodEnd, monthLimit, dailyLimit, price, tier)
     else null
 
     Scaffold(
@@ -310,7 +319,14 @@ fun GazApp() {
             ) {
                 when (tab) {
                     0 -> {
-                        ResultCard(est, dailyLimit, readAt, measuredAt)
+                        ResultCard(
+                            est, dailyLimit, readAt, measuredAt,
+                            if (est != null && tier != null) {
+                                val sm = est.consumedM3 * tier.f
+                                val low = minOf(sm, monthLimit); val high = maxOf(0.0, sm - monthLimit)
+                                "1. kademe ${Fmt.n(low)} Sm³ × ${Fmt.n(tier.p1)} + 2. kademe ${Fmt.n(high)} Sm³ × ${Fmt.n(tier.p2)} TL"
+                            } else "Kademe fiyatı yok: ortalama fiyat kullanıldı",
+                        )
                         if (status.isNotEmpty()) Text(status, color = MaterialTheme.colorScheme.primary, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                         SectionCard("Son fatura (PDF)", center = true) {
                             Button(onClick = { pdfLauncher.launch(arrayOf("application/pdf")) }, enabled = !busy) {
@@ -318,7 +334,10 @@ fun GazApp() {
                             }
                             Field("Son okuma (gg.aa.yyyy ss:dd)", readAtS) { readAtS = it; save() }
                             Field("Son endeks (m³)", lastIdxS, true) { lastIdxS = it; save() }
-                            Field("Birim fiyat (TL/m³, ödenen ÷ m³)", priceS, true) { priceS = it; save() }
+                            Field("Ortalama fiyat (TL/m³, yalnız kademe yoksa)", priceS, true) { priceS = it; save() }
+                            Field("1. kademe fiyatı (TL/Sm³, KDV dahil)", p1S, true) { p1S = it; save() }
+                            Field("2. kademe fiyatı (TL/Sm³, KDV dahil)", p2S, true) { p2S = it; save() }
+                            Field("m³ → Sm³ katsayısı", fS, true) { fS = it; save() }
                         }
                         SectionCard("Sayaç fotoğrafı", center = true) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), modifier = Modifier.fillMaxWidth()) {
@@ -351,6 +370,7 @@ fun GazApp() {
                     }
                     1 -> LimitsPage(
                         price = price ?: 0.0,
+                        tier = tier,
                         factor = factor,
                         by = ByStore.parse(byS),
                         liveAy = Defaults.rowFor(readAt?.toLocalDate() ?: LocalDate.now())?.ay,
@@ -360,6 +380,7 @@ fun GazApp() {
                     else -> SimPage(
                         row = Defaults.rowFor(readAt?.toLocalDate() ?: LocalDate.now()) ?: Defaults.table.last(),
                         price = price ?: 0.0,
+                        tier = tier,
                         factor = factor,
                         onFactor = { factor = it },
                     )
@@ -397,7 +418,7 @@ fun Stat(label: String, value: String, size: Int = 22) {
 }
 
 @Composable
-fun ResultCard(est: Estimate?, dailyLimit: Double, readAt: LocalDateTime?, measuredAt: LocalDateTime) {
+fun ResultCard(est: Estimate?, dailyLimit: Double, readAt: LocalDateTime?, measuredAt: LocalDateTime, tierNote: String) {
     Card(
         Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
@@ -453,8 +474,9 @@ fun ResultCard(est: Estimate?, dailyLimit: Double, readAt: LocalDateTime?, measu
                     "Son okuma: ${readAt?.let { Fmt.dateTime.format(it) } ?: "?"}  →  Sayaç: ${Fmt.dateTime.format(measuredAt)}",
                     fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                 )
+                Text(tierNote, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 Text(
-                    "Tutar, son faturadaki ödenen TL/m³ ile hesaplanan tahmindir; gerçek fatura kademe ve devlet desteğine göre değişebilir.",
+                    "Tutar, son faturadaki kademe fiyatlarıyla hesaplanan tahmindir; gerçek fatura kademe ve devlet desteğine göre değişebilir.",
                     color = fg.copy(alpha = 0.75f), fontSize = 11.sp,
                 )
             }
@@ -482,13 +504,14 @@ fun RowScope.GridCell(
 @Composable
 fun LimitsPage(
     price: Double,
+    tier: Tier?,
     factor: Float,
     by: Map<String, Pair<Double, Double>>,
     liveAy: String?,
     liveM3: Double?,
     liveTl: Double?,
 ) {
-    val rows = Sim.simulate(Defaults.cycleStart, price, factor.toDouble())
+    val rows = Sim.simulate(Defaults.cycleStart, price, factor.toDouble(), tier)
     val cs = MaterialTheme.colorScheme
     val line = cs.onSurface.copy(alpha = 0.35f)
     val weights = listOf(1.2f, 1f, 1.1f, 1f, 1f, 1f, 1.1f, 1.1f, 1.15f)
@@ -551,15 +574,15 @@ fun LimitsPage(
 }
 
 @Composable
-fun SimPage(row: MonthRow, price: Double, factor: Float, onFactor: (Float) -> Unit) {
-    val rows = Sim.simulate(row, price, factor.toDouble())
+fun SimPage(row: MonthRow, price: Double, tier: Tier?, factor: Float, onFactor: (Float) -> Unit) {
+    val rows = Sim.simulate(row, price, factor.toDouble(), tier)
     SectionCard("Varsayım") {
-        Text("Birim fiyat: ${Fmt.n(price)} TL/m³ (son fatura)")
+        Text(if (tier != null) "Fiyat: limit içi ${Fmt.n(tier.p1)}, limit üstü ${Fmt.n(tier.p2)} TL/Sm³ (son fatura kademeleri)" else "Birim fiyat: ${Fmt.n(price)} TL/m³ (son fatura)")
         Text("Tüketim: geçen yılın aynı ayı × %${Fmt.n(factor * 100.0, 0)}")
         Slider(value = factor, onValueChange = onFactor, valueRange = 0.5f..1.5f)
         Text(
             "Aralık için gerçek veri olmadığından ${Fmt.n(Sim.DEC_ASSUMED_M3, 0)} m³ varsayıldı. " +
-                "Kış aylarında gerçek fatura (destek/kademe nedeniyle) bu fiyattan düşük çıkabilir.",
+                "Aylık limit altındaki tüketim 1. kademe, aşan kısım 2. kademe fiyatıyla hesaplanır.",
             fontSize = 12.sp,
         )
     }

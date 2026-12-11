@@ -60,12 +60,34 @@ object Defaults {
     }
 }
 
+const val KDV = 1.20
+
+/** 1. kademe (limit altı) ve 2. kademe (limit üstü) fiyatı, TL/Sm³ KDV dahil; [f] = m³→Sm³ katsayısı. */
+data class Tier(val p1: Double, val p2: Double, val f: Double) {
+    fun cost(m3: Double, limitSm: Double): Double {
+        val sm = m3 * f
+        val low = minOf(sm, maxOf(limitSm, 0.0))
+        return low * p1 + maxOf(0.0, sm - low) * p2
+    }
+}
+
 data class InvoiceInfo(
     val readAt: LocalDateTime,
     val lastIndex: Double,
     val billedM3: Double?,
     val payable: Double?,
+    val t1Sm: Double? = null,
+    val t1Tl: Double? = null,
+    val t2Sm: Double? = null,
+    val t2Tl: Double? = null,
 ) {
+    /** Faturadaki kademe fiyatları (KDV dahil, TL/Sm³) ve m³→Sm³ katsayısı. */
+    val tier: Tier? get() {
+        val a = t1Sm; val b = t1Tl; val c = t2Sm; val d = t2Tl; val m = billedM3
+        if (a == null || b == null || c == null || d == null || m == null || a <= 0 || c <= 0 || m <= 0) return null
+        return Tier(b * KDV / a, d * KDV / c, (a + c) / m)
+    }
+
     /** Faturada ödenen TL / faturalanan m³ */
     val pricePerM3: Double? get() = if (billedM3 != null && payable != null && billedM3 > 0) payable / billedM3 else null
 }
@@ -123,7 +145,13 @@ object Parsers {
             ?.groupValues?.get(1)?.let { parseNumber(it) }
         val payable = Regex("""denecek\s+Tutar\s*([\d.,]+)""").find(text)?.groupValues?.get(1)?.let { parseNumber(it) }
             ?: Regex("""gereken\s+fatura\s+tutar\S*\s*([\d.,]+)""").find(text)?.groupValues?.get(1)?.let { parseNumber(it) }
-        return InvoiceInfo(readAt, index, billed, payable)
+        fun kademe(n: Int): Pair<Double, Double>? =
+            Regex("""Kademe\s*$n\s*t\S+\s*([\d.,]+)\s*sm3\s*([\d.,]+)\s*TL""").find(text)?.let {
+                val a = parseNumber(it.groupValues[1]); val b = parseNumber(it.groupValues[2])
+                if (a != null && b != null) a to b else null
+            }
+        val k1 = kademe(1); val k2 = kademe(2)
+        return InvoiceInfo(readAt, index, billed, payable, k1?.first, k1?.second, k2?.first, k2?.second)
     }
 
     /**
@@ -168,7 +196,9 @@ object Calc {
         monthLimit: Double,
         dailyLimit: Double,
         pricePerM3: Double,
+        tier: Tier? = null,
     ): Estimate {
+        fun cost(m3: Double) = tier?.cost(m3, monthLimit) ?: (m3 * pricePerM3)
         val consumed = max(0.0, currentIndex - lastIndex)
         val elapsed = max(0.0, Duration.between(readAt, now).toMinutes() / 1440.0)
         val periodDays = max(1.0, Duration.between(readAt, periodEnd.atStartOfDay()).toMinutes() / 1440.0)
@@ -181,9 +211,9 @@ object Calc {
             dailyAvg = avg,
             limitToDate = limitToDate,
             overLimitToDate = consumed - limitToDate,
-            tlToDate = consumed * pricePerM3,
+            tlToDate = cost(consumed),
             projectedM3 = avg?.let { it * periodDays },
-            projectedTl = avg?.let { it * periodDays * pricePerM3 },
+            projectedTl = avg?.let { cost(it * periodDays) },
             monthLimitUsedPct = if (monthLimit > 0) consumed / monthLimit * 100 else 0.0,
         )
     }
@@ -209,7 +239,7 @@ object Sim {
     const val DEC_ASSUMED_M3 = 150.0
 
     /** [from] döneminden başlayarak 12 ay; geçen yılın aynı ay tüketimi × [factor] × [price]. */
-    fun simulate(from: MonthRow, price: Double, factor: Double): List<SimRow> {
+    fun simulate(from: MonthRow, price: Double, factor: Double, tier: Tier? = null): List<SimRow> {
         val start = Defaults.all.indexOf(from).coerceAtLeast(0)
         return (0 until 12).mapNotNull { k ->
             val row = Defaults.all.getOrNull(start + k) ?: return@mapNotNull null
@@ -224,7 +254,7 @@ object Sim {
                 actualTl = actual.tl,
                 baseM3 = base,
                 m3 = m3,
-                tl = m3 * price,
+                tl = tier?.cost(m3, row.monthLimit) ?: (m3 * price),
                 limit = row.monthLimit,
                 over = m3 - row.monthLimit,
             )
