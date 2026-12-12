@@ -68,6 +68,8 @@ const val KDV = 1.20
  */
 data class Tier(val p1: Double, val p2: Double, val f: Double) {
     fun exceeds(m3: Double, limitSm: Double) = m3 * f > limitSm
+    fun at1(m3: Double) = m3 * f * p1
+    fun at2(m3: Double) = m3 * f * p2
     fun cost(m3: Double, limitSm: Double): Double = m3 * f * (if (exceeds(m3, limitSm)) p2 else p1)
 }
 
@@ -193,6 +195,13 @@ data class Estimate(
     val projectedM3: Double?,
     val projectedTl: Double?,
     val monthLimitUsedPct: Double,
+    /** Kademe karşılaştırması (kademe bilgisi varsa): bugüne kadar ve dönem sonu için 1./2. kademe tutarı ve hangisinin uygulandığı. */
+    val toDateT1: Double? = null,
+    val toDateT2: Double? = null,
+    val toDateOver: Boolean = false,
+    val projT1: Double? = null,
+    val projT2: Double? = null,
+    val projOver: Boolean = false,
 )
 
 object Calc {
@@ -224,6 +233,12 @@ object Calc {
             projectedM3 = avg?.let { it * periodDays },
             projectedTl = avg?.let { cost(it * periodDays) },
             monthLimitUsedPct = if (monthLimit > 0) consumed / monthLimit * 100 else 0.0,
+            toDateT1 = tier?.at1(consumed),
+            toDateT2 = tier?.at2(consumed),
+            toDateOver = tier?.exceeds(consumed, limitToDate) ?: false,
+            projT1 = if (avg != null) tier?.at1(avg * periodDays) else null,
+            projT2 = if (avg != null) tier?.at2(avg * periodDays) else null,
+            projOver = if (avg != null) tier?.exceeds(avg * periodDays, monthLimit) ?: false else false,
         )
     }
 }

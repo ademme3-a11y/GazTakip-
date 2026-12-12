@@ -417,6 +417,28 @@ fun Stat(label: String, value: String, size: Int = 22) {
     }
 }
 
+/** İki kademe sonucunu yan yana gösterir; uygulanan kademe ✓ ve kalın. */
+@Composable
+fun TierLine(title: String, t1: Double, t2: Double, over: Boolean) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(title, modifier = Modifier.alpha(0.8f), fontSize = 12.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text(
+                (if (!over) "✓ " else "") + "1. kademe: ${Fmt.n(t1, 0)} TL",
+                fontSize = if (!over) 17.sp else 14.sp,
+                fontWeight = if (!over) FontWeight.ExtraBold else FontWeight.Normal,
+                modifier = Modifier.alpha(if (!over) 1f else 0.7f),
+            )
+            Text(
+                (if (over) "✓ " else "") + "2. kademe: ${Fmt.n(t2, 0)} TL",
+                fontSize = if (over) 17.sp else 14.sp,
+                fontWeight = if (over) FontWeight.ExtraBold else FontWeight.Normal,
+                modifier = Modifier.alpha(if (over) 1f else 0.7f),
+            )
+        }
+    }
+}
+
 @Composable
 fun ResultCard(est: Estimate?, dailyLimit: Double, readAt: LocalDateTime?, measuredAt: LocalDateTime, tierNote: String) {
     Card(
@@ -439,6 +461,8 @@ fun ResultCard(est: Estimate?, dailyLimit: Double, readAt: LocalDateTime?, measu
                     Stat("Tüketim", "${Fmt.n(est.consumedM3)} m³", 30)
                     Stat("Tahmini tutar", "${Fmt.n(est.tlToDate)} TL", 30)
                 }
+                if (est.toDateT1 != null && est.toDateT2 != null)
+                    TierLine("Bugüne kadar", est.toDateT1, est.toDateT2, est.toDateOver)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     Stat("Geçen süre", "${Fmt.n(est.elapsedDays)} gün")
                     Stat("Günlük ortalama", est.dailyAvg?.let { "${Fmt.n(it)} m³" } ?: "-")
@@ -470,6 +494,8 @@ fun ResultCard(est: Estimate?, dailyLimit: Double, readAt: LocalDateTime?, measu
                         18,
                     )
                 }
+                if (est.projT1 != null && est.projT2 != null)
+                    TierLine("Dönem sonu (bu hızla)", est.projT1, est.projT2, est.projOver)
                 Text(
                     "Son okuma: ${readAt?.let { Fmt.dateTime.format(it) } ?: "?"}  →  Sayaç: ${Fmt.dateTime.format(measuredAt)}",
                     fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
