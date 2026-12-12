@@ -214,19 +214,17 @@ fun GazApp() {
             busy = true
             status = "Sayaç fotoğrafı okunuyor…"
             try {
-                val text = Io.imageText(ctx, uri)
                 val last = Parsers.parseNumber(lastIdxS) ?: 0.0
-                val v = Parsers.parseMeter(text, last)
-                if (v != null) {
+                val v = Io.readMeter(ctx, uri, last)
+                meterAtS = Fmt.dateTime.format(LocalDateTime.now())
+                status = if (v != null) {
                     meterS = Fmt.n(v).replace(".", "")
-                    meterAtS = Fmt.dateTime.format(LocalDateTime.now())
-                    status = "Sayaç okundu: ${Fmt.n(v)} m³. Yanlışsa aşağıdan düzeltin."
+                    "Sayaç okundu: ${Fmt.n(v)} m³. Yanlışsa aşağıdan düzeltin."
                 } else {
-                    status = "Fotoğraftan değer okunamadı. Değeri elle yazın (son hane dönen tekerlek, 2 ondalık yeterli)."
-                    meterAtS = Fmt.dateTime.format(LocalDateTime.now())
+                    "Değer okunamadı. Sayaç rakamlarını yakından, düz ve gölgesiz çekin ya da değeri elle yazın."
                 }
-            } catch (e: Exception) {
-                status = "Fotoğraf okunamadı: ${e.message}"
+            } catch (e: Throwable) {
+                status = "Fotoğraf okunamadı (${e.javaClass.simpleName}). Değeri elle yazabilirsiniz."
             }
             save()
             busy = false
@@ -235,7 +233,7 @@ fun GazApp() {
 
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         val u = photoUri
-        if (ok && u != null) readMeterFrom(u)
+        if (ok && u != null) readMeterFrom(u) else status = "Fotoğraf alınamadı."
     }
     val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) readMeterFrom(uri)

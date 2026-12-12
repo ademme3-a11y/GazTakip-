@@ -159,16 +159,25 @@ object Parsers {
      * ondalığın ilk 2 hanesi alınır. [lastIndex] makul aralık filtresi için kullanılır.
      */
     fun parseMeter(text: String, lastIndex: Double): Double? {
-        val rx = Regex("""(\d{4,7})[,.](\d{1,3})""")
+        // OCR'ın sık karıştırdığı harfleri rakama çevir (yalnızca virgüllü sayaç kalıbı aranacağı için güvenli)
+        fun fix(t: String) = t.replace(Regex("""\s+"""), "")
+            .replace('O', '0').replace('o', '0').replace('D', '0').replace('Q', '0')
+            .replace('l', '1').replace('I', '1').replace('|', '1').replace('i', '1')
+            .replace('S', '5').replace('B', '8')
+        val rx = Regex("""(\d{4,7})[,.:;](\d{1,3})""")
         val candidates = mutableListOf<Double>()
-        for (line in text.lines()) {
-            val compact = line.replace(Regex("""\s+"""), "")
-            for (m in rx.findAll(compact)) {
+        fun scan(src: String) {
+            for (m in rx.findAll(src)) {
                 val dec = m.groupValues[2].take(2).padEnd(2, '0')
-                val v = (m.groupValues[1] + "." + dec).toDoubleOrNull() ?: continue
-                candidates += v
+                val whole = m.groupValues[1]
+                (whole + "." + dec).toDoubleOrNull()?.let { candidates += it }
+                // Sayaç 5 haneli: birleşen metindeki fazladan öndeki rakamları ("m3" gibi) at
+                if (whole.length > 5) (whole.takeLast(5) + "." + dec).toDoubleOrNull()?.let { candidates += it }
             }
         }
+        for (line in text.lines()) scan(fix(line))
+        // Tamsayı ve ondalık kısım ayrı satır/blok olarak okunmuşsa: tüm metni birleştirip ara
+        scan(fix(text.replace('\n', ' ')))
         return candidates.firstOrNull { it >= lastIndex - 0.5 && it < lastIndex + 5000 }
     }
 }
