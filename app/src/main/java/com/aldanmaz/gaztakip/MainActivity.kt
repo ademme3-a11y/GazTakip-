@@ -12,6 +12,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -33,11 +34,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -200,6 +204,7 @@ fun GazApp() {
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var photoUri by remember { mutableStateOf<Uri?>(null) }
+    var logS by remember { mutableStateOf(prefs.get("log", "")) }
     var byS by remember { mutableStateOf(prefs.get("by", "")) }
     var tab by remember { mutableIntStateOf(0) }
     var factor by remember { mutableFloatStateOf(1f) }
@@ -208,6 +213,11 @@ fun GazApp() {
         "readAt" to readAtS, "lastIdx" to lastIdxS, "price" to priceS, "periodEnd" to periodEndS,
         "monthLimit" to monthLimitS, "p1" to p1S, "p2" to p2S, "f" to fS, "dailyLimit" to dailyLimitS, "meter" to meterS, "meterAt" to meterAtS,
     )
+
+    fun addReading(at: LocalDateTime, m3: Double) {
+        logS = ReadingLog.encode(ReadingLog.add(ReadingLog.parse(logS), Reading(at.withSecond(0).withNano(0), m3)))
+        prefs.put("log" to logS)
+    }
 
     fun readMeterFrom(uri: Uri) {
         scope.launch {
@@ -219,7 +229,8 @@ fun GazApp() {
                 meterAtS = Fmt.dateTime.format(LocalDateTime.now())
                 status = if (v != null) {
                     meterS = Fmt.n(v).replace(".", "")
-                    "Sayaç okundu: ${Fmt.n(v)} m³. Yanlışsa aşağıdan düzeltin."
+                    addReading(LocalDateTime.now(), v)
+                    "Sayaç okundu: ${Fmt.n(v)} m³ ve Kayıtlar'a eklendi. Yanlışsa düzeltip tekrar kaydedin."
                 } else {
                     "Değer okunamadı. Sayaç rakamlarını yakından, düz ve gölgesiz çekin ya da değeri elle yazın."
                 }
@@ -298,6 +309,8 @@ fun GazApp() {
                     icon = { Icon(Icons.Filled.DateRange, contentDescription = null) }, label = { Text("Limitler") })
                 NavigationBarItem(selected = tab == 2, onClick = { tab = 2 },
                     icon = { Icon(Icons.Filled.Refresh, contentDescription = null) }, label = { Text("12 Ay") })
+                NavigationBarItem(selected = tab == 3, onClick = { tab = 3 },
+                    icon = { Icon(Icons.Filled.Menu, contentDescription = null) }, label = { Text("Kayıtlar") })
             }
         },
     ) { pad ->
@@ -306,6 +319,7 @@ fun GazApp() {
                 when (tab) {
                     0 -> "Bugüne kadarki tüketim"
                     1 -> "Aylık limitler ve geçen yıl"
+                    3 -> "Sayaç kayıtları ve aralık tüketimi"
                     else -> "Önümüzdeki 12 ay simülasyonu"
                 },
             )
@@ -361,6 +375,14 @@ fun GazApp() {
                                     }) { Icon(Icons.Filled.Refresh, contentDescription = "Şimdiki zamanla güncelle") }
                                 },
                             ) { meterAtS = it; save() }
+                            OutlinedButton(onClick = {
+                                val v = Parsers.parseNumber(meterS)
+                                val t = Parsers.parseDateTime(meterAtS)
+                                if (v != null && t != null) {
+                                    addReading(t, v)
+                                    status = "Kayıt eklendi: ${Fmt.dateTime.format(t)} · ${Fmt.n(v)} m³"
+                                } else status = "Kayıt için geçerli bir sayaç değeri ve zaman girin."
+                            }) { Text("Kaydı ekle (Kayıtlar sayfası)") }
                         }
                         SectionCard("Dönem limitleri", center = true) {
                             Field("Dönem bitişi (gg.aa.yyyy)", periodEndS) { periodEndS = it; save() }
@@ -376,6 +398,16 @@ fun GazApp() {
                         liveAy = Defaults.rowFor(readAt?.toLocalDate() ?: LocalDate.now())?.ay,
                         liveM3 = est?.consumedM3,
                         liveTl = est?.tlToDate,
+                    )
+                    3 -> LogPage(
+                        entries = ReadingLog.combined(
+                            ReadingLog.parse(logS),
+                            if (readAt != null && lastIdx != null) Reading(readAt, lastIdx, true) else null,
+                        ),
+                        onDelete = { r ->
+                            logS = ReadingLog.encode(ReadingLog.remove(ReadingLog.parse(logS), r))
+                            prefs.put("log" to logS)
+                        },
                     )
                     else -> SimPage(
                         row = Defaults.rowFor(readAt?.toLocalDate() ?: LocalDate.now()) ?: Defaults.table.last(),
@@ -513,10 +545,11 @@ fun ResultCard(est: Estimate?, dailyLimit: Double, readAt: LocalDateTime?, measu
 @Composable
 fun RowScope.GridCell(
     text: String, weight: Float, bg: Color, fg: Color, line: Color,
-    bold: Boolean = false, height: Dp = 36.dp,
+    bold: Boolean = false, height: Dp = 36.dp, onClick: (() -> Unit)? = null,
 ) {
     Box(
-        Modifier.weight(weight).height(height).background(bg).border(0.5.dp, line),
+        Modifier.weight(weight).height(height).background(bg).border(0.5.dp, line)
+            .let { if (onClick != null) it.clickable { onClick() } else it },
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -644,5 +677,85 @@ fun SimPage(row: MonthRow, price: Double, tier: Tier?, factor: Float, onFactor: 
                 fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary,
             )
         }
+    }
+}
+
+private fun rd(r: Reading) = Fmt.dateTime.format(r.at) + " · " + Fmt.n(r.m3) + " m³" + if (r.baseline) " (fatura)" else ""
+
+@Composable
+fun EntryPicker(label: String, items: List<Reading>, selected: Int, onSelect: (Int) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        OutlinedButton(onClick = { open = true }) { Text("$label: ${rd(items[selected])}", fontSize = 13.sp) }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            items.forEachIndexed { i, r ->
+                DropdownMenuItem(text = { Text(rd(r)) }, onClick = { onSelect(i); open = false })
+            }
+        }
+    }
+}
+
+@Composable
+fun IntervalStats(iv: Interval) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+        Stat("Tüketim", "${Fmt.n(iv.dm3)} m³", 26)
+        Stat("Süre", "${Fmt.n(iv.days)} gün", 26)
+        Stat("Günlük", iv.perDay?.let { "${Fmt.n(it)} m³" } ?: "-", 26)
+    }
+}
+
+@Composable
+fun LogPage(entries: List<Reading>, onDelete: (Reading) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    if (entries.size < 2) {
+        SectionCard("Sayaç kayıtları", center = true) {
+            Text("Henüz yeterli kayıt yok. Hesap sayfasında sayaç fotoğrafı okutun veya \"Kaydı ekle\" ile değer kaydedin; en az bir kayıt faturadaki son okumayla karşılaştırılır.")
+            entries.forEach { Text(rd(it)) }
+        }
+        return
+    }
+    var si by remember { mutableStateOf(-1) }
+    var ei by remember { mutableStateOf(-1) }
+    val s = (if (si < 0) entries.size - 2 else si).coerceIn(0, entries.size - 1)
+    val e = (if (ei < 0) entries.size - 1 else ei).coerceIn(0, entries.size - 1)
+    val a = minOf(s, e); val b = maxOf(s, e)
+
+    SectionCard("Son iki kayıt arası", center = true) {
+        val last = Interval(entries[entries.size - 2], entries[entries.size - 1])
+        Text("${Fmt.dateTime.format(last.from.at)}  →  ${Fmt.dateTime.format(last.to.at)}", fontSize = 13.sp)
+        IntervalStats(last)
+    }
+    SectionCard("İki tarih arası tüketim", center = true) {
+        EntryPicker("Başlangıç", entries, s) { si = it }
+        EntryPicker("Bitiş", entries, e) { ei = it }
+        if (a != b) {
+            IntervalStats(Interval(entries[a], entries[b]))
+        } else Text("Farklı iki kayıt seçin.")
+    }
+    SectionCard("Tüm kayıtlar") {
+        val line = cs.onSurface.copy(alpha = 0.35f)
+        val w = listOf(2.2f, 1.2f, 1.2f, 1.1f, 1.1f, 0.7f)
+        Column(Modifier.fillMaxWidth().border(1.dp, line)) {
+            Row {
+                listOf("Tarih saat", "Sayaç m³", "Fark m³", "Süre gün", "Günlük m³", "").forEachIndexed { i, h ->
+                    GridCell(h, w[i], cs.primary, cs.onPrimary, line, true, 40.dp)
+                }
+            }
+            entries.indices.reversed().forEachIndexed { n, i ->
+                val r = entries[i]
+                val iv = if (i > 0) Interval(entries[i - 1], r) else null
+                val bg = if (n % 2 == 0) cs.surfaceVariant else cs.primaryContainer.copy(alpha = 0.35f)
+                val fg = cs.onSurface
+                Row {
+                    GridCell(Fmt.dateTime.format(r.at) + if (r.baseline) "\nfatura" else "", w[0], bg, fg, line, r.baseline)
+                    GridCell(Fmt.n(r.m3), w[1], bg, fg, line, true)
+                    GridCell(iv?.let { "+" + Fmt.n(it.dm3) } ?: "-", w[2], bg, fg, line, true)
+                    GridCell(iv?.let { Fmt.n(it.days) } ?: "-", w[3], bg, fg, line)
+                    GridCell(iv?.perDay?.let { Fmt.n(it) } ?: "-", w[4], bg, fg, line)
+                    GridCell(if (r.baseline) "" else "✕", w[5], bg, cs.error, line, true, onClick = if (r.baseline) null else ({ onDelete(r) }))
+                }
+            }
+        }
+        Text("Fark = bir önceki kayda göre. ✕ = kaydı sil. İlk satır faturadaki son okumadır (silinemez).", fontSize = 11.sp)
     }
 }

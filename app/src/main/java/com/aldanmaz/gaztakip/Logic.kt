@@ -353,3 +353,31 @@ object ByStore {
         return encode(parse(cur) + (ended.ay to (m3 to tl)))
     }
 }
+
+/** Sayaç kaydı: [baseline] = son faturadaki okuma (silinemez başlangıç noktası). */
+data class Reading(val at: LocalDateTime, val m3: Double, val baseline: Boolean = false)
+
+data class Interval(val from: Reading, val to: Reading) {
+    val dm3: Double get() = to.m3 - from.m3
+    val days: Double get() = Duration.between(from.at, to.at).toMinutes() / 1440.0
+    val perDay: Double? get() = if (days >= 0.04) dm3 / days else null
+}
+
+object ReadingLog {
+    fun parse(s: String): List<Reading> = s.split(";").mapNotNull { e ->
+        val p = e.split("|")
+        if (p.size != 2) return@mapNotNull null
+        try { Reading(LocalDateTime.parse(p[0]), p[1].toDouble()) } catch (ex: Exception) { null }
+    }.sortedBy { it.at }
+
+    fun encode(l: List<Reading>): String = l.filter { !it.baseline }.joinToString(";") { "${it.at}|${it.m3}" }
+
+    fun add(l: List<Reading>, r: Reading): List<Reading> =
+        (l.filterNot { it.at == r.at && it.m3 == r.m3 } + r).sortedBy { it.at }
+
+    fun remove(l: List<Reading>, r: Reading): List<Reading> = l.filterNot { it.at == r.at && it.m3 == r.m3 }
+
+    /** Fatura başlangıç noktası + kayıtlar, zaman sırasıyla. */
+    fun combined(log: List<Reading>, base: Reading?): List<Reading> =
+        (log + listOfNotNull(base)).sortedBy { it.at }
+}
